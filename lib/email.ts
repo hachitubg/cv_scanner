@@ -86,12 +86,16 @@ function hasBrevoConfig() {
 }
 
 async function sendTransactionalEmail(params: {
+  idempotencyKey?: string;
   recipient: EmailRecipient;
   subject: string;
   htmlContent: string;
   previewUrl?: string;
 }): Promise<SentEmailResult> {
   if (!hasBrevoConfig()) {
+    if (getEmailProvider() === "brevo" || process.env.NODE_ENV === "production") {
+      return { delivered: false, provider: "brevo" };
+    }
     console.info(
       `[email-preview] ${params.subject} -> ${params.recipient.email}${params.previewUrl ? `: ${params.previewUrl}` : ""}`,
     );
@@ -105,6 +109,7 @@ async function sendTransactionalEmail(params: {
 
   const response = await fetch(BREVO_API_URL, {
     method: "POST",
+    signal: AbortSignal.timeout(20_000),
     headers: {
       accept: "application/json",
       "api-key": process.env.BREVO_API_KEY!.trim(),
@@ -122,12 +127,21 @@ async function sendTransactionalEmail(params: {
         },
       ],
       subject: params.subject,
+      ...(params.idempotencyKey ? { headers: { idempotencyKey: params.idempotencyKey } } : {}),
       htmlContent: params.htmlContent,
     }),
-  });
+  }).catch(() => null);
 
-  if (!response.ok) {
-    const detail = await response.text();
+  if (!response?.ok) {
+    const detail = response ? await response.text() : "Connection failed or request timed out";
+    if (params.idempotencyKey && response?.status === 400) {
+      try {
+        const duplicate = JSON.parse(detail) as { code?: string; message?: string };
+        if (duplicate.code === "duplicate_parameter" && /idempotency/i.test(duplicate.message ?? "") && /already/i.test(duplicate.message ?? "")) {
+          return { delivered: true, provider: "brevo" };
+        }
+      } catch { /* Other provider errors must stay retryable. */ }
+    }
     console.error("Brevo transactional email failed:", detail);
 
     return {
@@ -171,7 +185,7 @@ export async function sendVerificationEmail(params: {
       ${primaryButton("X&#225;c nh&#7853;n email", params.verificationUrl)}
       <p style="margin:0 0 8px">N&#7871;u n&#250;t kh&#244;ng ho&#7841;t &#273;&#7897;ng, h&#227;y m&#7903; li&#234;n k&#7871;t n&#224;y:</p>
       <p style="margin:0 0 12px"><a href="${safeVerificationUrl}" style="color:#a03964">${safeVerificationUrl}</a></p>
-      <p style="margin:0;color:#6b7280">Li&#234;n k&#7871;t c&#243; hi&#7879;u l&#7921;c trong 24 gi&#7901;.</p>
+      <p style="margin:0;color:#6b7280">M&#227; c&#243; hi&#7879;u l&#7921;c trong 15 ph&#250;t, t&#7889;i &#273;a 5 l&#7847;n th&#7917;.</p>
     `),
   });
 }
@@ -209,6 +223,7 @@ export async function sendWorkspaceInvitationEmail(params: {
 }
 
 export async function sendOfferApprovalNotifications(params: {
+  idempotencyKey?: string;
   recipients: EmailRecipient[];
   workspaceName: string;
   candidateName: string;
@@ -231,6 +246,7 @@ export async function sendOfferApprovalNotifications(params: {
   const results = await Promise.all(
     params.recipients.map((recipient) =>
       sendTransactionalEmail({
+        idempotencyKey: params.idempotencyKey,
         recipient,
         subject: `[${params.workspaceName}] C\u1ea7n duy\u1ec7t \u1ee9ng vi\u00ean ${params.candidateName}`,
         previewUrl: params.detailUrl,

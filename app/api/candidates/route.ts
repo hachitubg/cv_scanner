@@ -7,15 +7,13 @@ import {
   requireWorkspaceHrActor,
 } from "@/lib/permissions";
 import { extractTextFromFile } from "@/lib/parser/extract-text";
-import { saveUploadedFile } from "@/lib/files";
+import { saveUploadedFile, deleteUploadedFile } from "@/lib/files";
+import { readScanReceipt } from "@/lib/scan-receipt";
+import { extractionErrorResponse } from "@/lib/parser/errors";
 import { prisma } from "@/lib/prisma";
+import { publicUserSelect } from "@/lib/public-user";
 import { stringifySkills, toBirthYear } from "@/lib/utils";
-
-function parseIntOrNull(value: FormDataEntryValue | null) {
-  if (!value) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
+import { formExperienceYearsSchema } from "@/lib/input-validation";
 
 async function ensureProjectInWorkspace(
   projectId: string | null,
@@ -111,9 +109,9 @@ export async function GET(request: Request) {
       ...(projectId ? { projectId } : {}),
     },
     include: {
-      hr: true,
+      hr: { select: publicUserSelect },
       project: true,
-      managerReviewedBy: true,
+      managerReviewedBy: { select: publicUserSelect },
       cvFile: true,
       statusHistory: {
         orderBy: { changedAt: "desc" },
@@ -156,6 +154,10 @@ export async function POST(request: Request) {
     );
   }
 
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return NextResponse.json({ error: "Vui lòng chọn file CV có nội dung." }, { status: 400 });
+  const experience = formExperienceYearsSchema.safeParse(formData.get("yearsOfExperience"));
+  if (!experience.success) return NextResponse.json({ error: experience.error.issues[0].message }, { status: 400 });
   const candidateEmail = String(formData.get("email") ?? "").trim();
   if (candidateEmail) {
     const duplicateEmail = await prisma.$queryRaw<
@@ -178,8 +180,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const file = formData.get("file");
-  let cvFileId: string | null = null;
+  let pendingFile: { buffer: Buffer; rawText: string; file: File } | null = null;
 
   if (file instanceof File) {
     if (file.size > 10 * 1024 * 1024) {
@@ -192,8 +193,11 @@ export async function POST(request: Request) {
     const buffer = Buffer.from(await file.arrayBuffer());
     let rawText: string;
     try {
-      rawText = await extractTextFromFile(file.name, buffer, file.type);
+      rawText = readScanReceipt(String(formData.get("scanReceipt") ?? ""), session.user.id, buffer)
+        ?? await extractTextFromFile(file.name, buffer, file.type);
     } catch (error) {
+      const extractionError = extractionErrorResponse(error);
+      if (extractionError) return NextResponse.json({ error: extractionError.error }, { status: extractionError.status });
       const code = error instanceof Error ? error.message : "";
       const message = code === "PDF_PASSWORD_REQUIRED"
         ? "Vui lòng bỏ mật khẩu PDF trước khi tải lên."
@@ -202,21 +206,7 @@ export async function POST(request: Request) {
           : "Không thể đọc nội dung CV. Vui lòng kiểm tra file hoặc dùng bản scan rõ hơn.";
       return NextResponse.json({ error: message }, { status: 422 });
     }
-    const filePath = await saveUploadedFile(workspaceId, file.name, buffer);
-
-    const cvFile = await prisma.cVFile.create({
-      data: {
-        workspaceId,
-        uploadedBy: session.user.id,
-        fileName: file.name,
-        filePath,
-        mimeType: file.type,
-        fileSize: file.size,
-        rawText,
-      },
-    });
-
-    cvFileId = cvFile.id;
+    pendingFile = { buffer, rawText, file };
   }
 
   const skills = String(formData.get("skills") ?? "")
@@ -271,11 +261,20 @@ export async function POST(request: Request) {
     throw error;
   }
 
-  const candidate = await prisma.candidate.create({
+  let savedPath: string | null = null;
+  try {
+  if (pendingFile) savedPath = await saveUploadedFile(workspaceId, pendingFile.file.name, pendingFile.buffer);
+  const candidate = await prisma.$transaction(async (tx) => {
+    const cvFile = pendingFile && savedPath ? await tx.cVFile.create({ data: {
+      workspaceId, uploadedBy: session.user.id, fileName: pendingFile.file.name,
+      filePath: savedPath, mimeType: pendingFile.file.type, fileSize: pendingFile.file.size,
+      rawText: pendingFile.rawText,
+    } }) : null;
+    return tx.candidate.create({
     data: {
       workspaceId,
       hrId,
-      cvFileId,
+      cvFileId: cvFile?.id,
       projectId,
       fullName: String(formData.get("fullName") ?? "") || null,
       email: candidateEmail || null,
@@ -285,7 +284,7 @@ export async function POST(request: Request) {
       hometown: String(formData.get("hometown") ?? "") || null,
       school: String(formData.get("school") ?? "") || null,
       graduationYear: String(formData.get("graduationYear") ?? "") || null,
-      yearsOfExperience: parseIntOrNull(formData.get("yearsOfExperience")),
+      yearsOfExperience: experience.data,
       skillsJson: stringifySkills(skills),
       summary: String(formData.get("summary") ?? "") || null,
       position: String(formData.get("position") ?? "") || null,
@@ -309,6 +308,11 @@ export async function POST(request: Request) {
       },
     },
   });
+  });
 
   return NextResponse.json(candidate, { status: 201 });
+  } catch (error) {
+    if (savedPath) await deleteUploadedFile(savedPath);
+    throw error;
+  }
 }

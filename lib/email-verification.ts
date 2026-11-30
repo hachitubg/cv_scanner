@@ -3,7 +3,8 @@ import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { getPublicAppUrl, sendVerificationEmail } from "@/lib/email";
 
-const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+const EMAIL_VERIFICATION_TTL_MS = 15 * 60 * 1000;
+const MAX_CODE_ATTEMPTS = 5;
 
 function hashVerificationToken(token: string) {
   return crypto.createHash("sha256").update(token).digest("hex");
@@ -30,13 +31,17 @@ export async function issueEmailVerification(user: {
   const { rawToken, verificationCode, tokenHash, codeHash, expiresAt } =
     createVerificationToken();
 
-  await prisma.user.update({
-    where: { id: user.id },
+  const issued = await prisma.user.updateMany({
+    where: { id: user.id, emailVerifiedAt: null, OR: [
+      { emailVerificationTokenExpiresAt: null },
+      { emailVerificationTokenExpiresAt: { lte: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS - 60_000) } },
+    ] },
     data: {
-      emailVerificationTokenHash: `${tokenHash}:${codeHash}`,
+      emailVerificationTokenHash: `${tokenHash}:${codeHash}:0`,
       emailVerificationTokenExpiresAt: expiresAt,
     },
   });
+  if (!issued.count) throw new Error("VERIFICATION_COOLDOWN");
 
   const verificationUrl = `${getPublicAppUrl()}/verify-email?email=${encodeURIComponent(user.email)}`;
   const delivery = await sendVerificationEmail({
@@ -45,6 +50,13 @@ export async function issueEmailVerification(user: {
     verificationUrl,
     verificationCode,
   });
+  if (!delivery.delivered && delivery.provider === "brevo") {
+    await prisma.user.updateMany({
+      where: { id: user.id, emailVerifiedAt: null, emailVerificationTokenHash: `${tokenHash}:${codeHash}:0` },
+      data: { emailVerificationTokenHash: null, emailVerificationTokenExpiresAt: null },
+    });
+    throw new Error("EMAIL_DELIVERY_FAILED");
+  }
 
   return {
     expiresAt,
@@ -79,6 +91,7 @@ export async function verifyEmailToken(rawToken: string) {
       name: true,
       email: true,
       emailVerifiedAt: true,
+      emailVerificationTokenHash: true,
       emailVerificationTokenExpiresAt: true,
     },
   });
@@ -95,25 +108,20 @@ export async function verifyEmailToken(rawToken: string) {
     !user.emailVerificationTokenExpiresAt ||
     user.emailVerificationTokenExpiresAt.getTime() < Date.now()
   ) {
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        emailVerificationTokenHash: null,
-        emailVerificationTokenExpiresAt: null,
-      },
-    });
-
     return { status: "expired" as const, email: user.email };
   }
 
-  await prisma.user.update({
-    where: { id: user.id },
+  const verified = await prisma.user.updateMany({
+    where: { id: user.id, emailVerifiedAt: null,
+      emailVerificationTokenHash: user.emailVerificationTokenHash,
+      emailVerificationTokenExpiresAt: { gt: new Date() } },
     data: {
       emailVerifiedAt: new Date(),
       emailVerificationTokenHash: null,
       emailVerificationTokenExpiresAt: null,
     },
   });
+  if (!verified.count) return { status: "invalid" as const };
 
   return { status: "verified" as const, email: user.email, name: user.name };
 }
@@ -150,14 +158,6 @@ export async function verifyEmailCode(email: string, code: string) {
     !user.emailVerificationTokenExpiresAt ||
     user.emailVerificationTokenExpiresAt.getTime() < Date.now()
   ) {
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        emailVerificationTokenHash: null,
-        emailVerificationTokenExpiresAt: null,
-      },
-    });
-
     return { status: "expired" as const, email: user.email };
   }
 
@@ -165,18 +165,32 @@ export async function verifyEmailCode(email: string, code: string) {
     user.emailVerificationTokenHash,
   );
 
+  const attempts = Number(user.emailVerificationTokenHash?.split(":")[2] ?? 0);
+  if (attempts >= MAX_CODE_ATTEMPTS) return { status: "locked" as const };
+  // Compare-and-swap reserves an attempt across concurrent requests and restarts.
+  const nextHash = `${user.emailVerificationTokenHash?.split(":").slice(0, 2).join(":")}:${attempts + 1}`;
+  const reserved = await prisma.user.updateMany({
+    where: { id: user.id, emailVerifiedAt: null, emailVerificationTokenHash: user.emailVerificationTokenHash,
+      emailVerificationTokenExpiresAt: { gt: new Date() } },
+    data: { emailVerificationTokenHash: nextHash },
+  });
+  if (!reserved.count) return { status: "invalid" as const };
+
   if (!codeHash || codeHash !== hashVerificationToken(normalizedCode)) {
     return { status: "invalid" as const, email: user.email };
   }
 
-  await prisma.user.update({
-    where: { id: user.id },
+  const verified = await prisma.user.updateMany({
+    where: { id: user.id, emailVerificationTokenHash: nextHash, emailVerifiedAt: null,
+      emailVerificationTokenExpiresAt: { gt: new Date() } },
     data: {
       emailVerifiedAt: new Date(),
       emailVerificationTokenHash: null,
       emailVerificationTokenExpiresAt: null,
     },
   });
+
+  if (!verified.count) return { status: "invalid" as const };
 
   return { status: "verified" as const, email: user.email, name: user.name };
 }

@@ -48,7 +48,8 @@ export async function issueWorkspaceInvitation(params: {
     throw new Error("INVITATION_CONTEXT_NOT_FOUND");
   }
 
-  await prisma.workspaceInvitation.updateMany({
+  const invitation = await prisma.$transaction(async (tx) => {
+  await tx.workspaceInvitation.updateMany({
     where: {
       workspaceId: params.workspaceId,
       invitedEmail,
@@ -59,7 +60,7 @@ export async function issueWorkspaceInvitation(params: {
     },
   });
 
-  const invitation = await prisma.workspaceInvitation.create({
+  return tx.workspaceInvitation.create({
     data: {
       workspaceId: params.workspaceId,
       invitedEmail,
@@ -68,6 +69,7 @@ export async function issueWorkspaceInvitation(params: {
       invitedById: params.invitedById,
       expiresAt,
     },
+  });
   });
 
   const invitationUrl = `${getPublicAppUrl()}/workspace-invitations/accept?token=${rawToken}`;
@@ -105,6 +107,10 @@ export async function acceptWorkspaceInvitation(params: {
     return { status: "invalid" as const };
   }
 
+  if (invitation.invitedEmail !== params.userEmail.trim().toLowerCase()) {
+    return { status: "wrong_user" as const, invitedEmail: invitation.invitedEmail };
+  }
+
   if (invitation.acceptedAt) {
     return {
       status: "already_accepted" as const,
@@ -117,14 +123,14 @@ export async function acceptWorkspaceInvitation(params: {
     return { status: "expired" as const };
   }
 
-  if (invitation.invitedEmail !== params.userEmail.trim().toLowerCase()) {
-    return {
-      status: "wrong_user" as const,
-      invitedEmail: invitation.invitedEmail,
-    };
-  }
-
   const membership = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.workspaceInvitation.updateMany({
+      where: { id: invitation.id, tokenHash, acceptedAt: null,
+        expiresAt: { gt: new Date() }, role: invitation.role,
+        invitedEmail: params.userEmail.trim().toLowerCase() },
+      data: { acceptedAt: new Date() },
+    });
+    if (!claimed.count) return null;
     const createdMembership = await tx.workspaceMember.upsert({
       where: {
         workspaceId_userId: {
@@ -132,9 +138,7 @@ export async function acceptWorkspaceInvitation(params: {
           userId: params.userId,
         },
       },
-      update: {
-        role: invitation.role,
-      },
+      update: {},
       create: {
         workspaceId: invitation.workspaceId,
         userId: params.userId,
@@ -142,13 +146,9 @@ export async function acceptWorkspaceInvitation(params: {
       },
     });
 
-    await tx.workspaceInvitation.update({
-      where: { id: invitation.id },
-      data: { acceptedAt: new Date() },
-    });
-
     return createdMembership;
   });
+  if (!membership) return { status: "invalid" as const };
 
   return {
     status: "accepted" as const,

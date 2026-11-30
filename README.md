@@ -63,7 +63,7 @@ Lưu ý:
 - Giao diện dùng `react-admin`.
 - Dashboard monitor hiển thị:
   - tổng users, workspaces, candidates, projects, files
-  - tổng dung lượng `public/uploads`
+  - tổng dung lượng `data/uploads` và file cũ trong `public/uploads`
   - kích thước `prisma/dev.db`
   - dung lượng disk còn trong / tổng dung lượng
   - top workspace theo dung lượng file CV
@@ -114,6 +114,6 @@ npm run build
 ## Ghi chú
 
 - SQLite nằm ở `prisma/dev.db`.
-- File upload nằm ở `public/uploads/<workspaceId>`.
+- File upload mới nằm ở `data/uploads/<workspaceId>` và chỉ được tải qua route có kiểm tra quyền workspace. File cũ trong `public/uploads` vẫn được hỗ trợ qua cùng kiểm tra quyền.
 - `npm run db:setup` sẽ tạo lại schema SQLite, generate Prisma Client, và seed dữ liệu demo.
 - `/admin` chỉ dành cho `ADMIN` toàn hệ thống.

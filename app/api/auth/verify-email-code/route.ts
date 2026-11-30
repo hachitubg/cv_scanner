@@ -23,6 +23,9 @@ export async function POST(request: Request) {
   }
 
   const result = await verifyEmailCode(parsed.data.email, parsed.data.code);
+  if (result.status === "locked") {
+    return NextResponse.json({ error: "Đã vượt quá 5 lần thử. Vui lòng yêu cầu mã mới." }, { status: 429 });
+  }
 
   if (result.status === "verified" || result.status === "already_verified") {
     return NextResponse.json({

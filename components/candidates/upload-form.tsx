@@ -96,6 +96,7 @@ export function UploadCandidateForm({
   const [scanMessage, setScanMessage] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanWarnings, setScanWarnings] = useState<string[]>([]);
+  const [scanReceipt, setScanReceipt] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isScanning, startScan] = useTransition();
   const [isSaving, startSave] = useTransition();
@@ -152,6 +153,7 @@ export function UploadCandidateForm({
   }
 
   function applyParsedResult(data: ParsedCVResult) {
+    setScanReceipt(data.scanReceipt ?? "");
     setScanWarnings(data.scanWarnings ?? []);
     setForm((current) => ({
       ...current,
@@ -335,6 +337,7 @@ export function UploadCandidateForm({
     startSave(async () => {
       const body = new FormData();
       body.append("workspaceId", workspaceId);
+      if (scanReceipt) body.append("scanReceipt", scanReceipt);
       body.append("file", file);
 
       Object.entries(form).forEach(([key, value]) => {
@@ -418,6 +421,7 @@ export function UploadCandidateForm({
                 className="hidden"
                 onChange={(event) => {
                   setFile(event.target.files?.[0] ?? null);
+                  setScanReceipt("");
                   setForm({ ...EMPTY_FORM, hrId: form.hrId, projectId: form.projectId });
                   setScanWarnings([]);
                   setScanMessage(null);

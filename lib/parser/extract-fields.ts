@@ -629,7 +629,7 @@ function mergeRanges(ranges: Array<{ start: number; end: number }>) {
   return merged;
 }
 
-function extractExperienceYears(sectionText: string) {
+function extractExperienceYears(sectionText: string, allowDateRanges = true) {
   const normalized = normalizeForSearch(sectionText);
   const explicit = normalized.match(/(\d{1,2})(?:\+)?\s*(?:years?|yrs?|nam)(?:\s+of)?\s+experience/);
   if (explicit?.[1]) {
@@ -640,6 +640,9 @@ function extractExperienceYears(sectionText: string) {
   if (explicitVietnamese?.[1]) {
     return Number(explicitVietnamese[1]);
   }
+  const vietnameseYears = normalized.match(/\b(\d{1,2})\+?\s*nam\s+kinh nghiem\b/);
+  if (vietnameseYears) return Number(vietnameseYears[1]);
+  if (!allowDateRanges) return undefined;
 
   const rangeRegex =
     /(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|thang\s*\d{1,2}|thg\s*\d{1,2}|\d{1,2})\s*[/.-]?\s*)?((?:19|20)\d{2})\s*(?:-|to|until|~)\s*(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|thang\s*\d{1,2}|thg\s*\d{1,2}|\d{1,2})\s*[/.-]?\s*)?((?:19|20)\d{2}|present|current|now|hien tai|den nay)/g;
@@ -694,10 +697,10 @@ function detectExperience(lines: LineEntry[], text: string) {
     return Number(explicitLabeled[1]);
   }
 
-  const explicitInText = extractExperienceYears(text);
-  if (explicitInText) return explicitInText;
+  const explicitInText = extractExperienceYears(text, false);
+  if (explicitInText !== undefined) return explicitInText;
 
-  const experienceSection = extractSection(lines, SECTION_HEADINGS.experience, 24).join(" ");
+  const experienceSection = extractSection(lines, SECTION_HEADINGS.experience, lines.length).join(" ");
   const fromExperienceSection = experienceSection ? extractExperienceYears(experienceSection) : undefined;
   if (fromExperienceSection) return fromExperienceSection;
 

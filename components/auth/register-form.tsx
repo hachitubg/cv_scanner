@@ -59,7 +59,7 @@ export function RegisterForm() {
             }
           : current,
       );
-      setResendMessage("Đã gửi lại mã kích hoạt mới.");
+      setResendMessage(data.emailSent ? "Đã gửi lại mã kích hoạt mới." : "Email chưa được gửi. Hiện chỉ có bản xem trước.");
     });
   }
 
@@ -120,12 +120,13 @@ export function RegisterForm() {
 
       const data = (await response.json()) as RegisterResponse;
 
-      if (!response.ok) {
+      if (!response.ok && !(data.requiresEmailVerification && data.email)) {
         setError(data.error || "Không thể tạo tài khoản.");
         return;
       }
 
       setSuccess(data);
+      setError(response.ok ? null : data.error || "Chưa gửi được email. Vui lòng yêu cầu gửi lại mã.");
       setActivationCode("");
     });
   }
@@ -146,7 +147,7 @@ export function RegisterForm() {
         <div className="rounded-[1.5rem] bg-surface-container-low px-4 py-4 text-sm font-medium text-on-surface-variant">
           {success.emailSent
             ? "Mã kích hoạt đã được gửi tới email đăng ký."
-            : "Email service chưa gửi thành công. Có thể dùng link test bên dưới trong môi trường local."}
+            : "Chưa gửi được email kích hoạt. Bạn có thể bấm Gửi lại mã kích hoạt bên dưới."}
         </div>
 
         {verified ? (

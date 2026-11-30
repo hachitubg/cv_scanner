@@ -6,9 +6,10 @@ import { extractFields } from "../lib/parser/extract-fields";
 import { extractTextFromFile, normalizeText } from "../lib/parser/extract-text";
 import { terminateOCRWorker } from "../lib/parser/ocr";
 import { needsOCR, selectPageText } from "../lib/parser/text-quality";
+import { runPDFJob } from "../lib/parser/pdf-job";
 
 // Small, synthetic PDFs keep private candidate data out of regression fixtures.
-function makePDF(pages: Array<{ text?: string; image?: Buffer }>) {
+function makePDF(pages: Array<{ text?: string; image?: Buffer; width?: number; height?: number }>) {
   const objects: Buffer[] = [];
   const add = (value: string | Buffer) => objects.push(Buffer.isBuffer(value) ? value : Buffer.from(value));
   const stream = (dictionary: string, bytes: Buffer) => Buffer.concat([
@@ -20,9 +21,9 @@ function makePDF(pages: Array<{ text?: string; image?: Buffer }>) {
   pages.forEach((page, i) => {
     const id = 4 + i * 3;
     add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 3 0 R >> /XObject << /Im ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`);
-    const command = page.image ? "q 600 0 0 800 0 0 cm /Im Do Q" : `BT /F1 12 Tf 40 740 Td (${page.text}) Tj ET`;
+    const command = `${page.image ? "q 600 0 0 800 0 0 cm /Im Do Q " : ""}${page.text ? `BT /F1 12 Tf 40 780 Td (${page.text}) Tj ET` : ""}`;
     add(stream("", Buffer.from(command)));
-    add(page.image ? stream("/Type /XObject /Subtype /Image /Width 1200 /Height 1600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode", page.image) : "null");
+    add(page.image ? stream(`/Type /XObject /Subtype /Image /Width ${page.width ?? 1200} /Height ${page.height ?? 1600} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, page.image) : "null");
   });
   const chunks = [Buffer.from("%PDF-1.4\n")];
   const offsets = [0];
@@ -46,6 +47,56 @@ test("OCR email whitespace is repaired without joining unrelated lines", () => {
   assert.equal(normalizeText("candidate@example.\nNext section"), "candidate@example.\nNext section");
 });
 
+test("email punctuation cannot absorb the next contact label", () => {
+  for (const label of ["Phone", "Tel", "Email", "Address", "Next"]) {
+    const text = normalizeText(`Email: an@example.com. ${label}: 0901234567`);
+    assert.equal(extractFields(text).email, "an@example.com");
+  }
+  assert.equal(extractFields(normalizeText("Email: an @ example. com.vn")).email, "an@example.com.vn");
+});
+
+test("experience excludes school dates regardless of section order", () => {
+  const education = "HỌC VẤN\n2015 - 2019\nĐại học Công nghệ";
+  const employment = "KINH NGHIỆM LÀM VIỆC\n2024 - 2025\nSoftware Engineer";
+  assert.equal(extractFields(`${education}\n${employment}`).yearsOfExperience, 2);
+  assert.equal(extractFields(`${employment}\n${education}`).yearsOfExperience, 2);
+  assert.equal(extractFields(education).yearsOfExperience, undefined);
+  assert.equal(extractFields(`5 năm kinh nghiệm\n${education}`).yearsOfExperience, 5);
+});
+
+test("small embedded image enlarged on a PDF page is OCRed despite long native header", { skip: !process.env.CV_TEST_OCR }, async () => {
+  const canvas = createCanvas(400, 400);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "white";
+  context.fillRect(0, 0, 400, 400);
+  context.fillStyle = "black";
+  context.font = "20px Arial";
+  context.fillText("UNIVERSITY TEST SCHOOL", 15, 130);
+  context.fillText("candidate@example.com", 15, 180);
+  const pdf = makePDF([{ text: "Candidate profile header containing contact and education information below", image: canvas.toBuffer("image/jpeg"), width: 400, height: 400 }]);
+  const text = await extractTextFromFile("cv.pdf", pdf);
+  assert.match(text, /UNIVERSITY TEST SCHOOL/);
+  assert.match(text, /candidate@example.com/);
+});
+
+test("PDF abort applies before metadata/text extraction and the next file still works", async () => {
+  const pdf = makePDF([{ text: "Candidate profile with engineering experience education and technical skills" }]);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(runPDFJob(pdf, cancelled.signal, async () => {}), /OCR_TIMEOUT/);
+  const controller = new AbortController();
+  const pending = runPDFJob(pdf, controller.signal, async () => {});
+  const timer = setTimeout(() => controller.abort(), 10);
+  try { await assert.rejects(pending, /OCR_TIMEOUT/); } finally { clearTimeout(timer); }
+  assert.match(await extractTextFromFile("cv.pdf", pdf), /Candidate profile/);
+});
+
+test("oversized embedded images are rejected explicitly rather than silently removed", async () => {
+  const canvas = createCanvas(10, 10);
+  const pdf = makePDF([{ text: "Candidate profile with engineering experience education and technical skills", image: canvas.toBuffer("image/jpeg"), width: 5000, height: 5000 }]);
+  await assert.rejects(extractTextFromFile("oversized.pdf", pdf), /PDF_IMAGE_LIMIT/);
+});
+
 test("extract full email domains and do not mistake job title for name", () => {
   const fields = extractFields("Software Engineer\nNGUYỄN VĂN AN\nEmail: an@company.com.vn\nĐiện thoại: 0901234567");
   assert.equal(fields.fullName, "Nguyễn Văn An");
@@ -64,6 +115,10 @@ test("text-only PDF preserves every page without page-number artifacts", async (
   assert.match(text, /Candidate page 1/);
   assert.match(text, /Candidate page 4/);
   assert.doesNotMatch(text, /-- \d of \d --/);
+});
+
+test("PDF page limit rejects long documents explicitly instead of silently truncating", async () => {
+  await assert.rejects(extractTextFromFile("long.pdf", makePDF(Array.from({ length: 21 }, () => ({ text: "Candidate profile" })))), /PDF_PAGE_LIMIT/);
 });
 
 test("empty and unsupported documents fail explicitly", async () => {
@@ -137,7 +192,7 @@ test("mixed PDF OCR reads the fourth page and preserves native pages", { skip: !
   context.font = "36px Arial";
   ["FOURTH PAGE EXPERIENCE", "Software Engineer", "candidate@example.com", "React TypeScript SQL Docker", "Education University Computer Science"].forEach((line, i) => context.fillText(line, 80, 140 + i * 90));
   const native = "Native candidate native@example.com Software Engineer education experience projects";
-  const input = makePDF([{ text: native }, { text: native }, { text: native }, { image: canvas.toBuffer("image/jpeg") }]);
+  const input = makePDF([{ text: native }, { text: native }, { text: native }, { text: native, image: canvas.toBuffer("image/jpeg") }]);
   const text = await extractTextFromFile("mixed.pdf", input);
   assert.match(text, /native@example.com/);
   assert.match(text, /FOURTH PAGE EXPERIENCE/);

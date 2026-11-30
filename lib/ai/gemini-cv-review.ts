@@ -41,8 +41,9 @@ function truncateRawText(rawText: string) {
 function extractJsonText(payload: unknown) {
   if (!payload || typeof payload !== "object") return "";
 
-  const candidates = (payload as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> }).candidates;
+  const candidates = (payload as { candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }> }).candidates;
   if (!Array.isArray(candidates) || !candidates.length) return "";
+  if (candidates[0].finishReason !== "STOP") throw new Error("GEMINI_INCOMPLETE_RESPONSE");
 
   return candidates[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim() ?? "";
 }

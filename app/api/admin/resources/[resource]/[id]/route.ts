@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { requireAdmin } from "@/lib/auth";
+import { adminAccess } from "@/lib/admin-access";
+import { isCandidateConflict } from "@/lib/candidate-write";
 import { writeAppLog } from "@/lib/logs";
 import { deleteAdminResource, getAdminResource, updateAdminResource } from "@/lib/system-admin";
 
@@ -8,7 +9,8 @@ export async function GET(
   _: Request,
   { params }: { params: Promise<{ resource: string; id: string }> },
 ) {
-  await requireAdmin();
+  const access = await adminAccess();
+  if (access instanceof NextResponse) return access;
   const { resource, id } = await params;
 
   try {
@@ -26,7 +28,8 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ resource: string; id: string }> },
 ) {
-  const session = await requireAdmin();
+  const session = await adminAccess();
+  if (session instanceof NextResponse) return session;
   const { resource, id } = await params;
 
   try {
@@ -38,6 +41,8 @@ export async function PATCH(
     });
     return NextResponse.json({ data: payload });
   } catch (error) {
+    if (isCandidateConflict(error)) return NextResponse.json({ error: "Record changed. Reload and retry." }, { status: 409 });
+    if (error instanceof Error && error.message === "FORBIDDEN") return NextResponse.json({ error: "Admin permission was revoked." }, { status: 403 });
     if (!(error instanceof Error)) throw error;
 
     await writeAppLog("warn", "admin.resource.update_failed", "System admin resource update failed.", {
@@ -70,7 +75,8 @@ export async function DELETE(
   _: Request,
   { params }: { params: Promise<{ resource: string; id: string }> },
 ) {
-  const session = await requireAdmin();
+  const session = await adminAccess();
+  if (session instanceof NextResponse) return session;
   const { resource, id } = await params;
 
   try {
@@ -99,6 +105,9 @@ export async function DELETE(
     }
     if (error.message === "CANNOT_DELETE_SELF") {
       return NextResponse.json({ error: "Cannot delete the current admin session." }, { status: 400 });
+    }
+    if (error.message === "USER_HAS_DEPENDENCIES" || error.message === "LAST_HR_ADMIN") {
+      return NextResponse.json({ error: "Không thể xóa tài khoản còn dữ liệu liên quan hoặc là HR Admin cuối cùng. Vui lòng chuyển giao dữ liệu/quyền trước." }, { status: 409 });
     }
     return NextResponse.json({ error: error.message || "Delete failed." }, { status: 400 });
   }

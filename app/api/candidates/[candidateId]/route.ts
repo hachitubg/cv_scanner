@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { auth } from "@/lib/auth";
-import {
-  getPublicAppUrl,
-  sendOfferApprovalNotifications,
-} from "@/lib/email";
+import { kickEmailOutbox } from "@/lib/email-outbox";
 import {
   canAssignCandidateToHr,
   canEditWorkspaceCandidate,
@@ -15,6 +12,9 @@ import {
   requireWorkspaceHrAdmin,
 } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { publicUserSelect } from "@/lib/public-user";
+import { writeCandidate, isCandidateConflict } from "@/lib/candidate-write";
+import { experienceYearsSchema } from "@/lib/input-validation";
 import {
   candidateStatusMeta,
   isAllowedCandidateStatusTransition,
@@ -36,7 +36,7 @@ const candidateUpdateSchema = z.object({
   hometown: z.string().optional(),
   school: z.string().optional(),
   graduationYear: z.string().optional(),
-  yearsOfExperience: z.number().nullable().optional(),
+  yearsOfExperience: experienceYearsSchema.nullable().optional(),
   summary: z.string().optional(),
   position: z.string().optional(),
   source: z.string().optional(),
@@ -190,14 +190,14 @@ export async function GET(
   const candidate = await prisma.candidate.findUnique({
     where: { id: candidateId },
     include: {
-      hr: true,
+      hr: { select: publicUserSelect },
       workspace: true,
       cvFile: true,
       project: true,
-      managerReviewedBy: true,
+      managerReviewedBy: { select: publicUserSelect },
       statusHistory: {
         include: {
-          changedByUser: true,
+          changedByUser: { select: publicUserSelect },
         },
         orderBy: { changedAt: "desc" },
       },
@@ -598,11 +598,17 @@ export async function PATCH(
     );
   }
 
-  const updatedCandidate = await prisma.candidate.update({
-    where: { id: candidateId },
-    data: {
+  if (isManagerSession) {
+    appendChange(historyChanges, "Ngày phỏng vấn", currentCandidate.interviewDate, parsed.data.interviewDate);
+    appendChange(historyChanges, "Người phỏng vấn", currentCandidate.interviewerName, parsed.data.interviewerName);
+  }
+  let updatedCandidate;
+  try {
+    updatedCandidate = await writeCandidate(currentCandidate, {
       ...(isManagerSession
         ? {
+            interviewDate: parsed.data.interviewDate,
+            interviewerName: parsed.data.interviewerName,
             status: nextStatus ?? undefined,
             noHireReason:
               nextStatus !== undefined
@@ -651,27 +657,14 @@ export async function PATCH(
             managerReviewedById: session.user.id,
           }
         : {}),
-    },
-  });
-
-  if (historyChanges.length) {
-    const noteParts = [
-      parsed.data.statusNote?.trim(),
-      `Cập nhật: ${historyChanges.join("; ")}`,
-    ].filter(Boolean);
-
-    await prisma.statusHistory.create({
-      data: {
-        candidateId,
-        fromStatus:
-          nextStatus && nextStatus !== currentStatus
-            ? currentStatus
-            : currentStatus,
-        toStatus: nextStatus ?? currentStatus,
-        changedBy: session.user.id,
-        note: noteParts.join("\n") || null,
-      },
-    });
+    }, historyChanges.length ? {
+      fromStatus: currentStatus, toStatus: nextStatus ?? currentStatus,
+      changedBy: session.user.id,
+      note: [parsed.data.statusNote?.trim(), `Cập nhật: ${historyChanges.join("; ")}`].filter(Boolean).join("\n"),
+    } : undefined);
+  } catch (error) {
+    if (isCandidateConflict(error)) return NextResponse.json({ error: "Hồ sơ vừa được người khác cập nhật. Vui lòng tải lại và thử lại." }, { status: 409 });
+    throw error;
   }
 
   if (
@@ -679,46 +672,7 @@ export async function PATCH(
     currentStatus !== resolvedStatus &&
     resolvedStatus === "OFFER"
   ) {
-    const managers = await prisma.workspaceMember.findMany({
-      where: {
-        workspaceId: currentCandidate.workspaceId,
-        role: "MANAGER",
-      },
-      select: {
-        user: {
-          select: {
-            email: true,
-            name: true,
-          },
-        },
-      },
-    });
-
-    if (managers.length) {
-      try {
-        const delivery = await sendOfferApprovalNotifications({
-          recipients: managers.map(({ user }) => user),
-          workspaceName: currentCandidate.workspace.name,
-          candidateName:
-            updatedCandidate.fullName ||
-            "\u1ee8ng vi\u00ean ch\u01b0a c\u00f3 t\u00ean",
-          candidatePosition: updatedCandidate.position,
-          candidateEmail: updatedCandidate.email,
-          detailUrl: `${getPublicAppUrl()}/workspace/${currentCandidate.workspaceId}/candidates/${candidateId}`,
-        });
-
-        if (delivery.delivered < delivery.total) {
-          console.error(
-            `Offer approval email delivered to ${delivery.delivered}/${delivery.total} managers for candidate ${candidateId}.`,
-          );
-        }
-      } catch (error) {
-        console.error(
-          `Failed to send Offer approval email for candidate ${candidateId}:`,
-          error,
-        );
-      }
-    }
+    kickEmailOutbox();
   }
 
   return NextResponse.json(updatedCandidate);

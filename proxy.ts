@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { getWorkspaceMembership } from "@/lib/permissions";
+import type { RoleType } from "@/types";
+import { getActiveUser } from "@/lib/active-user";
 
 const PUBLIC_ROUTES = ["/login", "/register", "/verify-email"];
 const REDIRECT_IF_AUTHENTICATED_ROUTES = ["/login", "/register"];
@@ -11,17 +14,31 @@ export async function proxy(request: NextRequest) {
   if (
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/api/scan") ||
-    pathname.startsWith("/uploads") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {
     return NextResponse.next();
   }
 
-  const token = await getToken({
+  let token = await getToken({
     req: request,
     secret: process.env.NEXTAUTH_SECRET,
   });
+  if (token) {
+    const user = await getActiveUser(token.sub);
+    if (!user || token.credentialVersion !== user.credentialVersion) token = null;
+    else token.role = user.role as RoleType;
+  }
+
+  // Legacy files in public/uploads also pass through this gate.
+  if (pathname === "/uploads" || pathname.startsWith("/uploads/")) {
+    if (!token?.sub) return new NextResponse("Unauthorized", { status: 401 });
+    const workspaceId = pathname.split("/")[2];
+    if (!workspaceId || !await getWorkspaceMembership(workspaceId, token.sub, token.role as RoleType)) {
+      return new NextResponse("Forbidden", { status: 403 });
+    }
+    return NextResponse.next();
+  }
 
   const isPublicRoute = PUBLIC_ROUTES.some((route) => pathname.startsWith(route));
   const shouldRedirectAuthenticatedUser = REDIRECT_IF_AUTHENTICATED_ROUTES.some((route) =>
@@ -30,7 +47,7 @@ export async function proxy(request: NextRequest) {
 
   if (!token && !isPublicRoute) {
     const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("callbackUrl", pathname);
+    loginUrl.searchParams.set("callbackUrl", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(loginUrl);
   }
 

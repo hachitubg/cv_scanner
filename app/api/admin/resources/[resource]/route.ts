@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { requireAdmin } from "@/lib/auth";
+import { adminAccess } from "@/lib/admin-access";
 import { writeAppLog } from "@/lib/logs";
 import { createAdminResource, listAdminResource } from "@/lib/system-admin";
 
@@ -8,7 +8,8 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ resource: string }> },
 ) {
-  await requireAdmin();
+  const access = await adminAccess();
+  if (access instanceof NextResponse) return access;
   const { resource } = await params;
 
   try {
@@ -26,7 +27,8 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ resource: string }> },
 ) {
-  const session = await requireAdmin();
+  const session = await adminAccess();
+  if (session instanceof NextResponse) return session;
   const { resource } = await params;
 
   try {

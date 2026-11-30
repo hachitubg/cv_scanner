@@ -4,13 +4,17 @@
   "private": true,
   "scripts": {
     "test:parser": "tsx --test tests/cv-parser.test.ts tests/gemini-cv.test.ts",
+    "test": "tsx --test tests/cv-parser.test.ts tests/gemini-cv.test.ts tests/security.test.ts tests/workflow.test.ts tests/outbox.test.ts",
+    "test:http": "tsx --test tests/http-security.test.ts",
+    "files:recover": "tsx scripts/recover-workspace-files.ts",
+    "emails:retry": "tsx scripts/retry-email-outbox.ts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
     "db:generate": "prisma generate",
     "db:push": "prisma db push && prisma generate",
-    "db:migrate": "npm run db:setup",
+    "db:migrate": "npm run db:push",
     "db:setup": "tsx prisma/setup.ts && prisma generate && tsx prisma/seed.ts",
     "db:seed": "tsx prisma/seed.ts"
   },

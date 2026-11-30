@@ -6,6 +6,8 @@ import { extractFields } from "@/lib/parser/extract-fields";
 import { extractTextFromFile } from "@/lib/parser/extract-text";
 import { toBirthYear } from "@/lib/utils";
 import type { ParsedCVResult } from "@/types";
+import { issueScanReceipt } from "@/lib/scan-receipt";
+import { extractionErrorResponse } from "@/lib/parser/errors";
 
 function normalizeParsedResult(result: ParsedCVResult): ParsedCVResult {
   return {
@@ -51,7 +53,7 @@ export async function POST(request: Request) {
     const buffer = Buffer.from(await file.arrayBuffer());
     if (scanMode !== "ai") {
       const rawText = await extractTextFromFile(file.name, buffer, file.type);
-      return NextResponse.json(normalizeParsedResult(extractFields(rawText)));
+      return NextResponse.json({ ...normalizeParsedResult(extractFields(rawText)), scanReceipt: issueScanReceipt(session.user.id, buffer, rawText) });
     }
 
     const geminiApiKey = request.headers.get("x-gemini-api-key")?.trim();
@@ -66,8 +68,10 @@ export async function POST(request: Request) {
     const document = { fileName: file.name, buffer, mimeType: file.type };
     const rawText = getVisualDocumentMimeType(document) ? "" : await extractTextFromFile(file.name, buffer, file.type);
     const aiParsed = normalizeParsedResult(await extractFieldsWithGemini(rawText, geminiApiKey, geminiModel, document));
-    return NextResponse.json(aiParsed);
+    return NextResponse.json({ ...aiParsed, scanReceipt: issueScanReceipt(session.user.id, buffer, aiParsed.rawText) });
   } catch (error) {
+    const extractionError = extractionErrorResponse(error);
+    if (extractionError) return errorResponse(extractionError.status, extractionError.error);
     const message = error instanceof Error ? error.message : "";
     const detail = formatGeminiErrorDetail(message);
 

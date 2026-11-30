@@ -9,6 +9,7 @@ const schemaSql = `
 PRAGMA foreign_keys = OFF;
 
 DROP TABLE IF EXISTS "StatusHistory";
+DROP TABLE IF EXISTS "EmailOutbox";
 DROP TABLE IF EXISTS "Candidate";
 DROP TABLE IF EXISTS "WorkspaceTodo";
 DROP TABLE IF EXISTS "WorkspaceDropdownOption";
@@ -253,6 +254,25 @@ CREATE TABLE "StatusHistory" (
 );
 
 PRAGMA foreign_keys = ON;
+CREATE TABLE "EmailOutbox" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "eventKey" TEXT NOT NULL,
+  "candidateId" TEXT NOT NULL,
+  "recipientUserId" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'PENDING',
+  "attempts" INTEGER NOT NULL DEFAULT 0,
+  "nextAttemptAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "leaseUntil" DATETIME,
+  "leaseToken" TEXT,
+  "sentAt" DATETIME,
+  "lastError" TEXT,
+  "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL,
+  FOREIGN KEY ("candidateId") REFERENCES "Candidate" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE UNIQUE INDEX "EmailOutbox_eventKey_key" ON "EmailOutbox"("eventKey");
+CREATE INDEX "EmailOutbox_status_nextAttemptAt_idx" ON "EmailOutbox"("status", "nextAttemptAt");
+CREATE INDEX "EmailOutbox_status_leaseUntil_idx" ON "EmailOutbox"("status", "leaseUntil");
 `;
 
 async function main() {

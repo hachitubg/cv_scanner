@@ -7,12 +7,13 @@ import {
   requireWorkspaceHrActor,
 } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { workMonthSchema } from "@/lib/input-validation";
 
 const todoSchema = z.object({
   title: z.string().trim().min(2, "Tên việc cần làm phải có ít nhất 2 ký tự."),
   description: z.string().trim().optional(),
   assignedToId: z.string().trim().min(1, "Vui lòng chọn người phụ trách."),
-  workMonth: z.string().trim().regex(/^\d{4}-\d{2}$/, "Vui lòng chọn tháng hợp lệ."),
+  workMonth: workMonthSchema,
   workWeek: z.coerce.number().int().min(1, "Vui lòng chọn tuần hợp lệ.").max(6, "Vui lòng chọn tuần hợp lệ."),
 });
 

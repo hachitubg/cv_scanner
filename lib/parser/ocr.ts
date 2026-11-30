@@ -1,15 +1,15 @@
-import { PDFParse } from "pdf-parse";
 import { createWorker, OEM, PSM } from "tesseract.js";
+import { OCRQueue } from "@/lib/parser/ocr-queue";
+import { runPDFJob } from "@/lib/parser/pdf-job";
+import { selectPageText } from "@/lib/parser/text-quality";
 
 const OCR_LANGUAGES = "eng+vie";
-const OCR_PDF_SCALE = 3;
-const MAX_RENDER_PIXELS = 16_000_000;
 
 let workerPromise: Promise<Awaited<ReturnType<typeof createWorker>>> | null = null;
-let recognitionQueue: Promise<unknown> = Promise.resolve();
+const recognitionQueue = new OCRQueue();
 
 export async function terminateOCRWorker() {
-  await recognitionQueue;
+  await recognitionQueue.drain();
   const pending = workerPromise;
   workerPromise = null;
   if (pending) await (await pending).terminate();
@@ -26,35 +26,47 @@ function normalizeOcrText(value: string) {
 
 async function getWorker() {
   if (!workerPromise) {
-    workerPromise = createWorker(OCR_LANGUAGES, OEM.LSTM_ONLY, {
+    const pending = createWorker(OCR_LANGUAGES, OEM.LSTM_ONLY, {
       logger: () => undefined,
     }).then(async (worker) => {
-      await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO, user_defined_dpi: "300" });
-      return worker;
+      try {
+        await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO, user_defined_dpi: "300" });
+        return worker;
+      } catch (error) {
+        await worker.terminate().catch(() => undefined);
+        throw error;
+      }
     }).catch((error) => {
-      workerPromise = null;
+      if (workerPromise === pending) workerPromise = null;
       throw error;
     });
+    workerPromise = pending;
   }
 
   return workerPromise;
 }
 
 export async function extractTextFromImageWithOCR(buffer: Buffer) {
-  // A worker must finish its current image before accepting another upload.
-  const job = recognitionQueue.then(async () => {
-    const worker = await getWorker();
-    try {
-      const { data: { text } } = await worker.recognize(buffer);
-      return normalizeOcrText(text);
-    } catch (error) {
-      workerPromise = null;
-      await worker.terminate().catch(() => undefined);
-      throw error;
-    }
-  });
-  recognitionQueue = job.catch(() => undefined);
-  return job;
+  return recognitionQueue.run((signal) => recognizeImage(buffer, signal));
+}
+
+async function recognizeImage(buffer: Buffer, signal: AbortSignal) {
+  const pendingWorker = getWorker();
+  const abort = () => {
+    workerPromise = null;
+    // Initialization can finish after the deadline; terminate that late worker too.
+    void pendingWorker.then((worker) => worker.terminate()).catch(() => undefined);
+  };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const worker = await pendingWorker;
+    signal.throwIfAborted();
+    const { data: { text } } = await worker.recognize(buffer);
+    return normalizeOcrText(text);
+  } catch (error) {
+    if (!signal.aborted) abort();
+    throw error;
+  } finally { signal.removeEventListener("abort", abort); }
 }
 
 export async function extractTextFromPdfWithOCR(
@@ -62,28 +74,16 @@ export async function extractTextFromPdfWithOCR(
   selectedPages?: number[],
   onPage?: (page: number, text: string) => void,
 ) {
-  const parser = new PDFParse({ data: buffer });
+  return recognitionQueue.run((signal) => recognizePdf(buffer, selectedPages, onPage, signal));
+}
+
+async function recognizePdf(buffer: Buffer, selectedPages: number[] | undefined, onPage: ((page: number, text: string) => void) | undefined, signal: AbortSignal) {
   const pageTexts: string[] = [];
-
-  try {
-    const info = await parser.getInfo({ parsePageInfo: true });
-    for (let pageNumber = 1; pageNumber <= info.total; pageNumber += 1) {
-      if (selectedPages && !selectedPages.includes(pageNumber)) continue;
-      const page = info.pages.find((item) => item.pageNumber === pageNumber);
-      const scale = page ? Math.min(OCR_PDF_SCALE, Math.sqrt(MAX_RENDER_PIXELS / (page.width * page.height))) : OCR_PDF_SCALE;
-      const screenshot = await parser.getScreenshot({ partial: [pageNumber], scale, imageDataUrl: false, imageBuffer: true });
-      const image = screenshot.pages[0];
-      if (!image) throw new Error("PDF_RENDER_FAILED");
-      const ocrText = await extractTextFromImageWithOCR(Buffer.from(image.data));
-      onPage?.(pageNumber, ocrText);
-      if (ocrText) {
-        pageTexts.push(ocrText);
-      }
-
-    }
-  } finally {
-    await parser.destroy();
-  }
-
+  await runPDFJob(buffer, signal, async (num, native, image) => {
+    if (selectedPages && !selectedPages.includes(num)) return;
+    const text = image ? selectPageText(native, await recognizeImage(image, signal)) : native;
+    onPage?.(num, text);
+    pageTexts.push(text);
+  });
   return normalizeOcrText(pageTexts.join("\n\n"));
 }

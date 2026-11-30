@@ -8,6 +8,7 @@ import {
   requireWorkspaceHrAdmin,
 } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { publicUserSelect } from "@/lib/public-user";
 import { ensureDefaultWorkspaceDropdownOptions } from "@/lib/workspace-config";
 import { normalizeCandidateStatus } from "@/lib/utils";
 
@@ -48,10 +49,10 @@ export default async function CandidateDetailPage({
       include: {
         cvFile: true,
         project: true,
-        managerReviewedBy: true,
+        managerReviewedBy: { select: publicUserSelect },
         statusHistory: {
           include: {
-            changedByUser: true,
+            changedByUser: { select: publicUserSelect },
           },
           orderBy: { changedAt: "desc" },
         },

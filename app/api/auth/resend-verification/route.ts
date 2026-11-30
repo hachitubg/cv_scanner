@@ -37,7 +37,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Tài khoản này đã xác minh email." }, { status: 400 });
   }
 
-  const delivery = await issueEmailVerification(user);
+  let delivery;
+  try { delivery = await issueEmailVerification(user); } catch (error) {
+    if (error instanceof Error && error.message === "EMAIL_DELIVERY_FAILED") {
+      return NextResponse.json({ success: false, emailSent: false, error: "Chưa gửi được email. Vui lòng thử lại sau." }, { status: 503 });
+    }
+    if (error instanceof Error && error.message === "VERIFICATION_COOLDOWN") {
+      return NextResponse.json({ error: "Vui lòng đợi 60 giây trước khi yêu cầu mã mới." }, { status: 429 });
+    }
+    throw error;
+  }
 
   return NextResponse.json({
     success: true,

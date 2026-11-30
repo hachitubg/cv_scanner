@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { gzip } from "node:zlib";
 import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
 
 const gzipAsync = promisify(gzip);
 
@@ -11,8 +12,8 @@ function slugifyFileName(fileName: string) {
 
 export async function saveUploadedFile(workspaceId: string, fileName: string, buffer: Buffer) {
   const safeFileName = slugifyFileName(fileName);
-  const timestamp = Date.now();
-  const directory = path.join(process.cwd(), "public", "uploads", workspaceId);
+  const timestamp = `${Date.now()}-${randomUUID()}`;
+  const directory = path.join(process.cwd(), "data", "uploads", safePathSegment(workspaceId));
   const absolutePath = path.join(directory, `${timestamp}-${safeFileName}`);
 
   await fs.mkdir(directory, { recursive: true });
@@ -25,7 +26,12 @@ export async function deleteUploadedFile(filePath?: string | null) {
   if (!filePath) return false;
 
   const normalized = filePath.replace(/^\/+/, "");
-  const absolutePath = path.join(process.cwd(), "public", normalized.replace(/^uploads[\\/]/, "uploads/"));
+  if (!/^uploads\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+$/.test(normalized)) throw new Error("INVALID_UPLOAD_PATH");
+  let absolutePath = path.join(process.cwd(), "data", normalized);
+  try { await fs.stat(absolutePath); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    absolutePath = path.join(process.cwd(), "public", normalized);
+  }
 
   try {
     await fs.unlink(absolutePath);

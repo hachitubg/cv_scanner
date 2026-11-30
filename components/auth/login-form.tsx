@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 type LoginCheckResponse = {
+  emailSent?: boolean;
   error?: string;
   code?: string;
   previewUrl?: string;
@@ -44,7 +45,7 @@ export function LoginForm({ callbackUrl }: { callbackUrl?: string }) {
       }
 
       setPreviewUrl(data.previewUrl || null);
-      setResendMessage("Đã gửi lại email xác minh.");
+      setResendMessage(data.emailSent ? "Đã gửi lại email xác minh." : "Email chưa được gửi. Hiện chỉ có bản xem trước.");
     });
   }
 

@@ -34,6 +34,7 @@ export type SessionUser = {
 };
 
 export type ParsedCVResult = {
+  scanReceipt?: string;
   source?: string;
   scanWarnings?: string[];
   fullName?: string;

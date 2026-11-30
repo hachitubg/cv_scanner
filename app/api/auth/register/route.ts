@@ -38,28 +38,15 @@ export async function POST(request: Request) {
     },
   });
 
-  if (existingUser?.emailVerifiedAt) {
-    return NextResponse.json({ error: "Email này đã được sử dụng." }, { status: 409 });
+  if (existingUser) {
+    return NextResponse.json({ error: existingUser.emailVerifiedAt
+      ? "Email này đã được sử dụng."
+      : "Email này đã đăng ký. Vui lòng vào trang xác minh email và yêu cầu mã mới." }, { status: 409 });
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
 
-  const user = existingUser
-    ? await prisma.user.update({
-        where: { id: existingUser.id },
-        data: {
-          name,
-          password: hashedPassword,
-          role: "USER",
-          emailVerifiedAt: null,
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-        },
-      })
-    : await prisma.user.create({
+  const user = await prisma.user.create({
         data: {
           name,
           email: normalizedEmail,
@@ -73,7 +60,16 @@ export async function POST(request: Request) {
         },
       });
 
-  const delivery = await issueEmailVerification(user);
+  let delivery;
+  try { delivery = await issueEmailVerification(user); } catch (error) {
+    if (error instanceof Error && error.message === "EMAIL_DELIVERY_FAILED") {
+      return NextResponse.json({ email: user.email, requiresEmailVerification: true, emailSent: false, error: "Tài khoản đã tạo nhưng chưa gửi được email kích hoạt. Vui lòng yêu cầu gửi lại mã." }, { status: 503 });
+    }
+    if (error instanceof Error && error.message === "VERIFICATION_COOLDOWN") {
+      return NextResponse.json({ error: "Vui lòng đợi 60 giây trước khi yêu cầu mã mới." }, { status: 429 });
+    }
+    throw error;
+  }
 
   return NextResponse.json(
     {
@@ -82,6 +78,6 @@ export async function POST(request: Request) {
       emailSent: delivery.delivered,
       previewUrl: delivery.previewUrl,
     },
-    { status: existingUser ? 200 : 201 },
+    { status: 201 },
   );
 }

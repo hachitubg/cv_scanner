@@ -13,6 +13,9 @@ import {
   listLogFiles,
 } from "@/lib/logs";
 import { prisma } from "@/lib/prisma";
+import { writeCandidate } from "@/lib/candidate-write";
+import { deleteWorkspaceWithFiles } from "@/lib/workspace-delete";
+import { deleteUserSafely } from "@/lib/user-delete";
 import { CANDIDATE_STATUSES, MANAGER_DECISIONS, ROLES } from "@/types";
 
 export const adminResourceNames = [
@@ -94,7 +97,8 @@ function parseListQuery(url: URL) {
 }
 
 function asNullableString(value: unknown) {
-  if (value === null || value === undefined || value === "") return null;
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
   return String(value);
 }
 
@@ -517,8 +521,13 @@ export async function updateAdminResource(
       if (!parsed.success) {
         throw new Error(parsed.error.issues[0]?.message || "INVALID");
       }
-
-      const existingUser = await prisma.user.findUnique({
+      const hashedPassword = parsed.data.password ? await bcrypt.hash(parsed.data.password, 10) : undefined;
+      return prisma.$transaction(async (tx) => {
+      const lock = await tx.user.updateMany({ where: { id }, data: { id } });
+      if (!lock.count) throw new Error("NOT_FOUND");
+      const actor = await tx.user.findUnique({ where: { id: currentUserId }, select: { role: true } });
+      if (actor?.role !== "ADMIN") throw new Error("FORBIDDEN");
+      const existingUser = await tx.user.findUnique({
         where: { id },
         select: { id: true, role: true },
       });
@@ -536,14 +545,14 @@ export async function updateAdminResource(
         existingUser.role === "ADMIN" &&
         parsed.data.role &&
         parsed.data.role !== "ADMIN" &&
-        (await countAdmins()) <= 1
+        (await tx.user.count({ where: { role: "ADMIN" } })) <= 1
       ) {
         throw new Error("LAST_ADMIN");
       }
 
       const email = parsed.data.email?.toLowerCase();
       if (email) {
-        const duplicateUser = await prisma.user.findUnique({
+        const duplicateUser = await tx.user.findUnique({
           where: { email },
           select: { id: true },
         });
@@ -552,15 +561,13 @@ export async function updateAdminResource(
         }
       }
 
-      const user = await prisma.user.update({
+      const user = await tx.user.update({
         where: { id },
         data: {
           name: parsed.data.name,
           email,
           role: parsed.data.role,
-          password: parsed.data.password
-            ? await bcrypt.hash(parsed.data.password, 10)
-            : undefined,
+          password: hashedPassword,
           emailVerifiedAt: email ? new Date() : undefined,
           emailVerificationTokenHash: email ? null : undefined,
           emailVerificationTokenExpiresAt: email ? null : undefined,
@@ -583,6 +590,7 @@ export async function updateAdminResource(
         ...user,
         workspaceCount: user._count.workspaceMembers,
       };
+      });
     }
     case "workspaces": {
       const parsed = workspaceUpdateSchema.safeParse(body);
@@ -625,13 +633,12 @@ export async function updateAdminResource(
         select: {
           id: true,
           status: true,
+          updatedAt: true,
         },
       });
       if (!existing) throw new Error("NOT_FOUND");
 
-      const candidate = await prisma.candidate.update({
-        where: { id },
-        data: {
+      const candidate = await writeCandidate(existing, {
           fullName: asNullableString(parsed.data.fullName),
           email: asNullableString(parsed.data.email),
           phone: asNullableString(parsed.data.phone),
@@ -649,25 +656,10 @@ export async function updateAdminResource(
                 : parsed.data.managerDecision,
           managerOfferSalary: asNullableString(parsed.data.managerOfferSalary),
           managerReviewNote: asNullableString(parsed.data.managerReviewNote),
-        },
-        include: {
-          workspace: true,
-          hr: true,
-          project: true,
-        },
-      });
-
-      if (parsed.data.status && parsed.data.status !== existing.status) {
-        await prisma.statusHistory.create({
-          data: {
-            candidateId: id,
-            fromStatus: existing.status,
-            toStatus: parsed.data.status,
-            changedBy: currentUserId,
-            note: "System admin update",
-          },
-        });
-      }
+        }, parsed.data.status && parsed.data.status !== existing.status ? {
+          fromStatus: existing.status, toStatus: parsed.data.status,
+          changedBy: currentUserId, note: "System admin update",
+        } : undefined);
 
       return {
         id: candidate.id,
@@ -755,16 +747,10 @@ export async function deleteAdminResource(
         throw new Error("LAST_ADMIN");
       }
 
-      await prisma.user.delete({
-        where: { id },
-      });
-      return { success: true };
+      return deleteUserSafely(id, currentUserId);
     }
     case "workspaces": {
-      await prisma.workspace.delete({
-        where: { id },
-      });
-      return { success: true };
+      return deleteWorkspaceWithFiles(id);
     }
     case "candidates": {
       await prisma.candidate.delete({
@@ -860,7 +846,7 @@ export async function getAdminMonitor() {
         uploadedAt: "desc",
       },
     }),
-    getPathSize(uploadsRoot),
+    Promise.all([getPathSize(uploadsRoot), getPathSize(path.join(process.cwd(), "data", "uploads"))]).then((sizes) => sizes.reduce((sum, size) => sum + size, 0)),
     getPathSize(sqlitePath),
     getCpuUsagePercent(),
   ]);

@@ -6,6 +6,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 
 import { prisma } from "@/lib/prisma";
 import type { RoleType } from "@/types";
+import { getActiveUser } from "@/lib/active-user";
 
 export const authOptions: NextAuthOptions = {
   adapter: PrismaAdapter(prisma) as NextAuthOptions["adapter"],
@@ -59,9 +60,21 @@ export const authOptions: NextAuthOptions = {
         token.id = user.id;
         token.role = (user.role as RoleType) ?? "USER";
       }
+      const current = await getActiveUser(token.sub ?? token.id);
+      if (!current || (!user && token.credentialVersion !== current.credentialVersion)) {
+        token.id = "";
+        delete token.sub;
+        token.role = "USER";
+        return token;
+      }
+      token.credentialVersion = current.credentialVersion;
+      token.role = current.role as RoleType;
+      token.name = current.name;
+      token.email = current.email;
       return token;
     },
     async session({ session, token }) {
+      if (!token.sub || !token.id) return { expires: session.expires };
       if (session.user && token.sub && token.role) {
         session.user.id = token.sub;
         session.user.role = token.role as RoleType;

@@ -152,6 +152,7 @@ model Candidate {
   project           Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
   managerReviewedBy User?           @relation("CandidateManagerReviewer", fields: [managerReviewedById], references: [id], onDelete: SetNull)
   statusHistory     StatusHistory[]
+  emailOutbox       EmailOutbox[]
 }
 
 model Project {
@@ -219,4 +220,25 @@ model StatusHistory {
 
   candidate     Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
   changedByUser User      @relation(fields: [changedBy], references: [id], onDelete: Cascade)
+}
+
+model EmailOutbox {
+  id              String    @id @default(uuid())
+  eventKey        String    @unique
+  candidateId     String
+  recipientUserId String
+  status          String    @default("PENDING")
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime  @default(now())
+  leaseUntil      DateTime?
+  leaseToken      String?
+  sentAt          DateTime?
+  lastError       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  candidate Candidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseUntil])
 }

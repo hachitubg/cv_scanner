@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { requireWorkspaceAccess, requireWorkspaceHrAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { publicUserSelect } from "@/lib/public-user";
+import { deleteWorkspaceWithFiles } from "@/lib/workspace-delete";
 
 export async function GET(_: Request, { params }: { params: Promise<{ workspaceId: string }> }) {
   const session = await auth();
@@ -21,10 +23,10 @@ export async function GET(_: Request, { params }: { params: Promise<{ workspaceI
   const workspace = await prisma.workspace.findUnique({
     where: { id: workspaceId },
     include: {
-      owner: true,
+      owner: { select: publicUserSelect },
       members: {
         include: {
-          user: true,
+          user: { select: publicUserSelect },
         },
         orderBy: {
           joinedAt: "asc",
@@ -32,7 +34,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ workspaceI
       },
       candidates: {
         include: {
-          hr: true,
+          hr: { select: publicUserSelect },
         },
         orderBy: { createdAt: "desc" },
       },
@@ -61,9 +63,5 @@ export async function DELETE(_: Request, { params }: { params: Promise<{ workspa
     return NextResponse.json({ error: "Bạn không có quyền xóa workspace này." }, { status: 403 });
   }
 
-  await prisma.workspace.delete({
-    where: { id: workspaceId },
-  });
-
-  return NextResponse.json({ success: true });
+  return NextResponse.json(await deleteWorkspaceWithFiles(workspaceId));
 }
