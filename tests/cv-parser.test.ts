@@ -72,11 +72,11 @@ test("small embedded image enlarged on a PDF page is OCRed despite long native h
   context.fillStyle = "black";
   context.font = "20px Arial";
   context.fillText("UNIVERSITY TEST SCHOOL", 15, 130);
-  context.fillText("candidate@example.com", 15, 180);
+  context.fillText("hr@example.com", 15, 180);
   const pdf = makePDF([{ text: "Candidate profile header containing contact and education information below", image: canvas.toBuffer("image/jpeg"), width: 400, height: 400 }]);
   const text = await extractTextFromFile("cv.pdf", pdf);
   assert.match(text, /UNIVERSITY TEST SCHOOL/);
-  assert.match(text, /candidate@example.com/);
+  assert.match(text, /hr@example.com/);
 });
 
 test("PDF abort applies before metadata/text extraction and the next file still works", async () => {
