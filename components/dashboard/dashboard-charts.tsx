@@ -8,11 +8,11 @@ import {
   Cell,
   Pie,
   PieChart,
-  ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import { ChartContainer } from "@/components/ui/chart-container";
 
 const PIE_COLORS = ["#a03964", "#006879", "#206963", "#ffb0ca", "#85d2e6"];
 const FUNNEL_COLORS = ["#a03964", "#c54a7b", "#e27ca4", "#5ab9ca", "#206963"];
@@ -89,7 +89,7 @@ export function DashboardCharts({
           </div>
 
           <div className="mt-8 h-[22rem] sm:h-[26rem]">
-            <ResponsiveContainer width="100%" height="100%">
+            <ChartContainer>
               <AreaChart data={volumeData} margin={{ top: 12, right: 8, left: -18, bottom: 0 }}>
                 <defs>
                   <linearGradient id="volumeFill" x1="0" x2="0" y1="0" y2="1">
@@ -125,7 +125,7 @@ export function DashboardCharts({
                   activeDot={{ r: 7, fill: "#ffffff", stroke: "#a03964", strokeWidth: 4 }}
                 />
               </AreaChart>
-            </ResponsiveContainer>
+            </ChartContainer>
           </div>
         </div>
       </div>
@@ -146,7 +146,7 @@ export function DashboardCharts({
 
             <div className="mt-4 grid items-center gap-2 lg:grid-cols-[0.95fr_1.05fr]">
               <div className="h-72 sm:h-80">
-                <ResponsiveContainer width="100%" height="100%">
+                <ChartContainer>
                   <PieChart>
                     <Pie
                       data={pieData}
@@ -179,7 +179,7 @@ export function DashboardCharts({
                       {totalAssigned}
                     </text>
                   </PieChart>
-                </ResponsiveContainer>
+                </ChartContainer>
               </div>
 
               <div className="space-y-3">
@@ -224,7 +224,7 @@ export function DashboardCharts({
             </div>
 
             <div className="mt-8 h-[19rem] sm:h-[20rem]">
-              <ResponsiveContainer width="100%" height="100%">
+              <ChartContainer>
                 <BarChart
                   data={funnelWithRate}
                   layout="vertical"
@@ -248,7 +248,7 @@ export function DashboardCharts({
                     ))}
                   </Bar>
                 </BarChart>
-              </ResponsiveContainer>
+              </ChartContainer>
             </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-3">

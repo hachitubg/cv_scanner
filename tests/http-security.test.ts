@@ -59,6 +59,25 @@ test("authenticated CV APIs protect files, reuse scan output and roll back rejec
     assert.equal((await fetch(base + upload, { headers: outsiderHeaders })).status, 403);
     assert.equal((await fetch(base + upload, { headers })).status, 404);
   });
+  await t.test("protected APIs return JSON 401 for anonymous and expired sessions, not redirects", async () => {
+    const expired = `next-auth.session-token=${await encode({ secret, maxAge: -120, token: { id: member.userId, sub: member.userId, role: "USER", credentialVersion: (await getActiveUser(member.userId))?.credentialVersion } })}`;
+    const paths = ["/api/candidates", "/api/workspaces", "/api/admin/monitor", "/api/admin/resources/users", "/api/gemini/models", "/api/preferences/candidates-table-columns", `/api/workspaces/${member.workspaceId}/todos`, `/api/workspaces/${member.workspaceId}/projects`];
+    const sessions: HeadersInit[] = [{}, { cookie: expired }];
+    for (const requestHeaders of sessions) {
+      for (const endpoint of paths) {
+        const response = await fetch(base + endpoint, { headers: requestHeaders, redirect: "manual" });
+        assert.equal(response.status, 401, endpoint);
+        assert.match(response.headers.get("content-type") ?? "", /application\/json/);
+        assert.equal(response.headers.get("location"), null);
+        assert.ok((await response.json()).error);
+      }
+    }
+    const forbidden = await fetch(base + "/api/admin/monitor", { headers: outsiderHeaders, redirect: "manual" });
+    assert.equal(forbidden.status, 403);
+    assert.match(forbidden.headers.get("content-type") ?? "", /application\/json/);
+    const page = await fetch(base + "/admin", { redirect: "manual" });
+    assert.equal(page.status, 307);
+  });
   await t.test("production scan endpoint can launch isolated PDF processing and issue a receipt", async () => {
     const command = "BT /F1 12 Tf 40 740 Td (Native CV text with engineering education experience projects and technical skills) Tj ET";
     const objects = [

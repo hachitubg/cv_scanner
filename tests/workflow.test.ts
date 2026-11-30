@@ -29,6 +29,14 @@ test("invitation token and other query parameters survive login redirect", async
   assert.equal(login.searchParams.get("callbackUrl"), "/workspace-invitations/accept?token=synthetic&extra=test");
 });
 
+test("proxy delegates API authentication without redirecting API callers to login HTML", async () => {
+  for (const route of ["/api/candidates", "/api/workspaces", "/api/admin/monitor", "/api/gemini/models", "/api/preferences/candidates-table-columns"]) {
+    const response = await proxy(new NextRequest(`http://localhost${route}`));
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(response.headers.get("x-middleware-next"), "1");
+  }
+});
+
 test("experience validation rejects negative, fractional, nonnumeric and excessive values", () => {
   for (const value of [-1, 1.5, 81, Infinity, NaN]) assert.equal(experienceYearsSchema.safeParse(value).success, false);
   for (const value of ["-5", "1.5", "1e100", "abc"]) assert.equal(formExperienceYearsSchema.safeParse(value).success, false);

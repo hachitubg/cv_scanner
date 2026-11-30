@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, PieChart, Pie, Cell } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, PieChart, Pie, Cell } from "recharts";
+import { ChartContainer } from "@/components/ui/chart-container";
 
 type MonitorPayload = {
   counts: {
@@ -182,20 +183,20 @@ export function SystemAdminDashboard() {
       <div style={{ display: "grid", gap: 24, gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))" }}>
         <Panel title="Top workspace theo dung lượng file CV">
           <div style={{ height: 320 }}>
-            <ResponsiveContainer width="100%" height="100%">
+            <ChartContainer>
               <BarChart data={data.topWorkspacesByStorage}>
                 <XAxis dataKey="workspaceName" tick={{ fontSize: 12 }} interval={0} angle={-15} textAnchor="end" height={60} />
                 <YAxis tickFormatter={(value) => formatBytes(Number(value))} width={90} />
                 <Tooltip formatter={(value) => formatBytes(Number(value ?? 0))} />
                 <Bar dataKey="bytes" fill="#a03964" radius={[10, 10, 0, 0]} />
               </BarChart>
-            </ResponsiveContainer>
+            </ChartContainer>
           </div>
         </Panel>
 
         <Panel title="Phân bố trạng thái ứng viên">
           <div style={{ height: 320 }}>
-            <ResponsiveContainer width="100%" height="100%">
+            <ChartContainer>
               <PieChart>
                 <Pie
                   data={data.statusDistribution}
@@ -211,7 +212,7 @@ export function SystemAdminDashboard() {
                 </Pie>
                 <Tooltip />
               </PieChart>
-            </ResponsiveContainer>
+            </ChartContainer>
           </div>
         </Panel>
       </div>

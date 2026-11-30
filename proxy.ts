@@ -12,13 +12,15 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (
-    pathname.startsWith("/api/auth") ||
-    pathname.startsWith("/api/scan") ||
+    pathname === "/api/auth" || pathname.startsWith("/api/auth/") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {
     return NextResponse.next();
   }
+
+  // API handlers own authentication and return JSON errors, never login HTML.
+  if (pathname === "/api" || pathname.startsWith("/api/")) return NextResponse.next();
 
   let token = await getToken({
     req: request,

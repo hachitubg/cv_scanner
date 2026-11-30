@@ -50,6 +50,9 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:3002;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 180s;
+        proxy_send_timeout 180s;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -87,6 +90,21 @@ pm2 save
 The VPS currently needs swap for `next build`. Do not remove `/swapfile` unless RAM is upgraded.
 
 ## Quick checks
+
+The Le HR Nginx upstream uses `proxy_connect_timeout 10s`,
+`proxy_read_timeout 180s` and `proxy_send_timeout 180s`, allowing the application's
+30-second OCR queue wait plus 120-second processing deadline and response overhead.
+Validate with `nginx -t` before reloading. Timeout changes must be made in the
+active site configuration; changing this document alone does not affect Nginx.
+
+Protected API handlers return JSON 401 for absent/expired sessions and JSON 403
+for insufficient permissions. The proxy delegates `/api/*` to those handlers;
+page navigation still redirects to login with its complete callback URL.
+Dashboard charts wait for a positive measured container size before mounting
+Recharts, including after hidden containers become visible again. Optional browser
+QA: start a local test server, set `CV_TEST_HTTP_URL`, provide Playwright through
+`CV_PLAYWRIGHT_MODULE` (or install it in your test environment), optionally set
+`CV_BROWSER_PATH`, and run `node --import tsx tests/chart-layout.cjs`.
 
 This update adds the `EmailOutbox` table. Back up SQLite, then run `npm run db:push`
 before starting the new application. `db:migrate` is now an alias for that
