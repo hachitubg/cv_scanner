@@ -21,7 +21,8 @@ function makePDF(pages: Array<{ text?: string; image?: Buffer; width?: number; h
   pages.forEach((page, i) => {
     const id = 4 + i * 3;
     add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 3 0 R >> /XObject << /Im ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`);
-    const command = `${page.image ? "q 600 0 0 800 0 0 cm /Im Do Q " : ""}${page.text ? `BT /F1 12 Tf 40 780 Td (${page.text}) Tj ET` : ""}`;
+    const imageHeight = 600 * (page.height ?? 1600) / (page.width ?? 1200);
+    const command = `${page.image ? `q 600 0 0 ${imageHeight} 0 0 cm /Im Do Q ` : ""}${page.text ? `BT /F1 12 Tf 40 780 Td (${page.text}) Tj ET` : ""}`;
     add(stream("", Buffer.from(command)));
     add(page.image ? stream(`/Type /XObject /Subtype /Image /Width ${page.width ?? 1200} /Height ${page.height ?? 1600} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, page.image) : "null");
   });
@@ -72,11 +73,11 @@ test("small embedded image enlarged on a PDF page is OCRed despite long native h
   context.fillStyle = "black";
   context.font = "20px Arial";
   context.fillText("UNIVERSITY TEST SCHOOL", 15, 130);
-  context.fillText("hr@example.com", 15, 180);
+  context.fillText("hr@demo.vn", 15, 180);
   const pdf = makePDF([{ text: "Candidate profile header containing contact and education information below", image: canvas.toBuffer("image/jpeg"), width: 400, height: 400 }]);
   const text = await extractTextFromFile("cv.pdf", pdf);
   assert.match(text, /UNIVERSITY TEST SCHOOL/);
-  assert.match(text, /hr@example.com/);
+  assert.match(text, /hr@demo.vn/);
 });
 
 test("PDF abort applies before metadata/text extraction and the next file still works", async () => {
